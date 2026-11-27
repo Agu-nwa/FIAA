@@ -7,18 +7,16 @@ const categoryDefinitions = [
   ["Exterior", "Covers, wipers, trims and protection", "05"],
   ["Tools", "Jacks, gauges, spanners and tool kits", "06"]
 ];
-const guides = [
-  ["Brake care", "5 signs your brake pads need attention", "Simple warnings you can notice before braking becomes unsafe.", "!"],
-  ["Buying guide", "How to find your brake-pad number", "Use the box, old pad or vehicle details to find the correct match.", "#"],
-  ["Road safety", "What every driver should keep in the car", "A practical emergency checklist for everyday Nigerian roads.", "+"]
-];
-const state = { products: [], filter: "all", query: "", accessoryFilter: "all", accessoryQuery: "", cart: null, deliveryMethods: [], checkoutKey: null, loading: true };
+const state = { products: [], catalogueReferences: [], filter: "all", query: "", accessoryFilter: "all", accessoryQuery: "", cart: null, deliveryMethods: [], checkoutKey: null, loading: true };
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const escapeHtml = value => String(value ?? "").replace(/[&<>'"]/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
-const formatMoney = value => new Intl.NumberFormat("en-NG", { style: "currency", currency: value.currency, maximumFractionDigits: 0 }).format(value.amountMinor / 100);
+const formatMoney = value => new Intl.NumberFormat("en-NG", { style: "currency", currency: value.currency }).format(value.amountMinor / 100);
 const typeLabel = kind => ({ brake_pad: "Brake Pad", brake_shoe: "Brake Shoe", fitting_kit: "Kit", accessory: "Accessory" })[kind] || "Product";
 const positionLabel = value => ({ front: "Front", rear: "Rear", front_or_rear: "Front or rear", not_applicable: "" })[value] || "";
+function readStorage(storage, key) { try { return storage.getItem(key); } catch { return null; } }
+function writeStorage(storage, key, value) { try { storage.setItem(key, value); } catch {} }
+function removeStorage(storage, key) { try { storage.removeItem(key); } catch {} }
 
 async function api(path, options = {}) {
   const response = await fetch(`${API}${path}`, { credentials: "include", headers: { Accept: "application/json", ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers }, ...options });
@@ -29,6 +27,40 @@ async function api(path, options = {}) {
     throw error;
   }
   return body;
+}
+
+async function loadPublishedContent() {
+  const navigation = $("#publishedHelpLinks");
+  const guideSection = $("#guides");
+  const guideGrid = $("#guideGrid");
+  const guideLinks = $$('[data-guide-link]');
+  const contactLinks = $$('[data-contact-link]');
+  const supportSection = $("#support");
+  if (!navigation || !guideSection || !guideGrid) return;
+  try {
+    const response = await api("/content");
+    navigation.innerHTML = response.items
+      .filter(page => ["policy", "support", "company"].includes(page.pageType))
+      .map(page => `<a href="/pages/${encodeURIComponent(page.slug)}">${escapeHtml(page.title)}</a>`)
+      .join("");
+    const guides = response.items.filter(page => page.pageType === "guide");
+    const contact = response.items.find(page => page.slug === "contact" && page.pageType === "support");
+    guideGrid.innerHTML = guides.map((page, index) => `<a class="guide-card" href="/pages/${encodeURIComponent(page.slug)}">
+      <div class="guide-art" data-symbol="${String(index + 1).padStart(2, "0")}"></div>
+      <div class="guide-content"><small>FIAA Car Guide</small><h3>${escapeHtml(page.title)}</h3>${page.excerpt ? `<p>${escapeHtml(page.excerpt)}</p>` : ""}</div>
+    </a>`).join("");
+    guideSection.hidden = guides.length === 0;
+    guideLinks.forEach(link => { link.hidden = guides.length === 0; });
+    supportSection.hidden = !contact;
+    contactLinks.forEach(link => { link.hidden = !contact; });
+  } catch {
+    navigation.replaceChildren();
+    guideGrid.replaceChildren();
+    guideSection.hidden = true;
+    guideLinks.forEach(link => { link.hidden = true; });
+    supportSection.hidden = true;
+    contactLinks.forEach(link => { link.hidden = true; });
+  }
 }
 
 function showToast(message) {
@@ -59,10 +91,27 @@ function productCard(product) {
   </article>`;
 }
 
+function referenceCard(reference) {
+  const allReferences = [...reference.oemReferences, ...reference.manufacturerNumbers, ...reference.fmsiReferences].filter(value => value !== reference.productNumber);
+  const labels = { widthMm: "Width", heightMm: "Height", thicknessMm: "Thickness", shoeThicknessMm: "Shoe thickness", liningThicknessMm: "Lining", radiusMm: "Radius" };
+  const dimensions = reference.dimensions ? Object.entries(reference.dimensions).filter(([key, value]) => key !== "raw" && Number.isFinite(value)).map(([key, value]) => `${labels[key] || key}: ${value} mm`).join(" · ") : "";
+  return `<article class="reference-card">
+    <div class="reference-number"><span>${escapeHtml(typeLabel(reference.productKind))}</span><h4>${escapeHtml(reference.productNumber)}</h4></div>
+    ${allReferences.length ? `<p><strong>Other references</strong>${allReferences.slice(0, 8).map(escapeHtml).join(", ")}</p>` : ""}
+    ${dimensions ? `<p><strong>Dimensions</strong>${escapeHtml(dimensions)}</p>` : ""}
+    <div><strong>Catalogue applications</strong><ul>${reference.applications.slice(0, 12).map(item => `<li>${escapeHtml(item.raw)}</li>`).join("")}</ul>${reference.applications.length > 12 ? `<small>+ ${reference.applications.length - 12} more applications</small>` : ""}</div>
+  </article>`;
+}
+
+function renderCatalogueReferences() {
+  $("#catalogueReferenceResults").hidden = state.loading || state.catalogueReferences.length === 0;
+  $("#catalogueReferenceGrid").innerHTML = state.catalogueReferences.map(referenceCard).join("");
+}
+
 function renderProducts() {
   const parts = state.products.filter(product => product.productKind !== "accessory" && (state.filter === "all" || typeLabel(product.productKind) === state.filter));
   $("#partsGrid").innerHTML = parts.map(productCard).join("");
-  $("#partsEmpty").hidden = state.loading || parts.length > 0;
+  $("#partsEmpty").hidden = state.loading || parts.length > 0 || state.catalogueReferences.length > 0;
   $("#partsEmptyTitle").textContent = state.query ? "No verified match found" : "No catalogue products are available online right now";
   $("#partsEmptyText").textContent = state.query ? "Try a shorter product number or contact FIAA to confirm the correct part." : "Contact FIAA to confirm the correct product, current price and availability.";
   $("#showAllParts").hidden = true;
@@ -82,18 +131,18 @@ function renderAccessories() {
 
 async function searchProducts(filters = {}) {
   state.loading = true;
-  renderProducts(); renderAccessories();
+  state.catalogueReferences = [];
+  renderProducts(); renderAccessories(); renderCatalogueReferences();
   const params = new URLSearchParams({ limit: "100", ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)) });
-  try {
-    const result = await api(`/search?${params}`);
-    state.products = result.items;
-  } catch {
-    state.products = [];
-    showToast("Catalogue unavailable. Please try again or contact FIAA.");
-  } finally {
-    state.loading = false;
-    renderProducts(); renderAccessories();
-  }
+  const referenceValues = { q: filters.q || filters.year || "", make: filters.make || "", model: filters.model || "", limit: "100" };
+  const shouldSearchReferences = Boolean(referenceValues.q || referenceValues.make || referenceValues.model);
+  const referenceParams = new URLSearchParams(Object.fromEntries(Object.entries(referenceValues).filter(([, value]) => value)));
+  const [products, references] = await Promise.allSettled([api(`/search?${params}`), shouldSearchReferences ? api(`/catalogue-references?${referenceParams}`) : Promise.resolve({ items: [] })]);
+  state.products = products.status === "fulfilled" ? products.value.items : [];
+  state.catalogueReferences = references.status === "fulfilled" ? references.value.items : [];
+  if (products.status === "rejected" && references.status === "rejected") showToast("Catalogue search is unavailable. Please try again.");
+  state.loading = false;
+  renderProducts(); renderAccessories(); renderCatalogueReferences();
 }
 
 async function openProduct(slug) {
@@ -107,13 +156,13 @@ async function openProduct(slug) {
 
 async function ensureCart() {
   if (state.cart) return state.cart;
-  const savedId = localStorage.getItem("fiaaCartId");
+  const savedId = readStorage(localStorage, "fiaaCartId");
   if (savedId) {
     try { state.cart = await api(`/carts/${encodeURIComponent(savedId)}`); return state.cart; }
-    catch { localStorage.removeItem("fiaaCartId"); }
+    catch { removeStorage(localStorage, "fiaaCartId"); }
   }
   state.cart = await api("/carts", { method: "POST" });
-  localStorage.setItem("fiaaCartId", state.cart.id);
+  writeStorage(localStorage, "fiaaCartId", state.cart.id);
   return state.cart;
 }
 
@@ -144,7 +193,7 @@ async function openCart() {
     list.innerHTML = '<div class="cart-empty"><h3>Your cart is empty</h3><p>Add a verified product from the catalogue.</p></div>';
     $("#cartSummary").innerHTML = "";
   } else {
-    list.innerHTML = state.cart.items.map(item => `<div class="cart-line"><div class="cart-thumb">${escapeHtml(item.sku)}</div><div><h3>${escapeHtml(item.name)}</h3><p>Qty ${item.quantity} • ${formatMoney(item.lineTotal)}</p></div><button class="remove-item" data-remove-sku="${escapeHtml(item.sku)}" aria-label="Remove ${escapeHtml(item.name)}">×</button></div>`).join("");
+    list.innerHTML = state.cart.items.map(item => `<div class="cart-line"><div class="cart-thumb">${escapeHtml(item.sku)}</div><div><h3>${escapeHtml(item.name)}</h3><p>${formatMoney(item.lineTotal)}</p><div class="cart-quantity" aria-label="Quantity for ${escapeHtml(item.name)}"><button type="button" data-cart-sku="${escapeHtml(item.sku)}" data-cart-quantity="${item.quantity - 1}" aria-label="Decrease ${escapeHtml(item.name)} quantity">−</button><span aria-live="polite">${item.quantity}</span><button type="button" data-cart-sku="${escapeHtml(item.sku)}" data-cart-quantity="${item.quantity + 1}" aria-label="Increase ${escapeHtml(item.name)} quantity"${item.quantity >= item.availableQuantity ? " disabled" : ""}>+</button></div></div><button class="remove-item" data-remove-sku="${escapeHtml(item.sku)}" aria-label="Remove ${escapeHtml(item.name)}">×</button></div>`).join("");
     $("#cartSummary").innerHTML = `<div class="cart-total"><span>Subtotal</span><span>${formatMoney(state.cart.subtotal)}</span></div><button class="button button-primary" id="continueCheckout">Continue to checkout</button>`;
   }
   $("#cartDialog").showModal(); document.body.classList.add("no-scroll");
@@ -159,6 +208,14 @@ function updateDeliveryForm() {
   const address = $("#deliveryAddress");
   address.hidden = !method?.requiresAddress;
   address.querySelectorAll("input[name='line1'],input[name='city'],input[name='state']").forEach(input => { input.required = Boolean(method?.requiresAddress); });
+  const validCurrency = !method || method.fee.currency === state.cart?.currency;
+  $("#checkoutDelivery").textContent = method ? formatMoney(method.fee) : "Choose a method";
+  $("#checkoutTotal").textContent = method && validCurrency ? formatMoney({ currency: state.cart.currency, amountMinor: state.cart.subtotal.amountMinor + method.fee.amountMinor }) : "—";
+  $(".checkout-submit").disabled = !method || !validCurrency;
+  if (method && !validCurrency) {
+    $("#checkoutError").textContent = "This delivery method is not available for the cart currency.";
+    $("#checkoutError").hidden = false;
+  } else if (method) $("#checkoutError").hidden = true;
 }
 
 async function openCheckout() {
@@ -168,6 +225,8 @@ async function openCheckout() {
   $("#orderConfirmation").hidden = true;
   $("#checkoutError").hidden = true;
   $("#checkoutSubtotal").textContent = formatMoney(state.cart.subtotal);
+  $("#checkoutDelivery").textContent = "Choose a method";
+  $("#checkoutTotal").textContent = "—";
   const select = $("#deliveryMethod");
   select.innerHTML = '<option value="">Loading available methods…</option>';
   $("#checkoutDialog").showModal(); document.body.classList.add("no-scroll");
@@ -176,7 +235,7 @@ async function openCheckout() {
     state.deliveryMethods = response.items;
     select.innerHTML = '<option value="">Choose delivery method</option>' + state.deliveryMethods.map(method => `<option value="${escapeHtml(method.code)}">${escapeHtml(method.name)} — ${formatMoney(method.fee)}</option>`).join("");
     if (!state.deliveryMethods.length) throw new Error("No delivery methods are currently available.");
-    $(".checkout-submit").disabled = false;
+    $(".checkout-submit").disabled = true;
   } catch (error) {
     select.innerHTML = '<option value="">No delivery methods available</option>';
     $(".checkout-submit").disabled = true;
@@ -195,7 +254,9 @@ async function submitCheckout(event) {
   const submit = form.querySelector("button[type='submit']");
   submit.disabled = true; submit.textContent = "Placing order…";
   $("#checkoutError").hidden = true;
-  state.checkoutKey ||= `web-${crypto.randomUUID()}`;
+  const checkoutStorageKey = `fiaaCheckoutKey:${state.cart.id}`;
+  state.checkoutKey ||= readStorage(sessionStorage, checkoutStorageKey) || `web-${crypto.randomUUID()}`;
+  writeStorage(sessionStorage, checkoutStorageKey, state.checkoutKey);
   const address = method.requiresAddress ? { line1: values.line1, line2: values.line2 || null, city: values.city, state: values.state, notes: values.addressNotes || null } : null;
   try {
     const result = await api("/checkout", {
@@ -203,7 +264,8 @@ async function submitCheckout(event) {
       body: JSON.stringify({ cartId: state.cart.id, customer: { fullName: values.fullName, phone: values.phone, email: values.email || null }, deliveryMethod: method.code, address, customerNote: values.customerNote || null })
     });
     state.checkoutKey = null;
-    localStorage.removeItem("fiaaCartId"); state.cart = null; updateCartCount();
+    removeStorage(sessionStorage, checkoutStorageKey);
+    removeStorage(localStorage, "fiaaCartId"); state.cart = null; updateCartCount();
     const paymentMessage = result.payment.status === "requires_action" && result.payment.authorizationUrl
       ? `<a class="button button-primary" href="${escapeHtml(result.payment.authorizationUrl)}" rel="nofollow">Continue to secure payment</a>`
       : '<p>Payment is pending. Use only payment instructions provided through FIAA’s official contact channels.</p>';
@@ -213,6 +275,9 @@ async function submitCheckout(event) {
   } catch (error) {
     $("#checkoutError").textContent = error.status === 409 ? "Availability changed while you were checking out. Review your cart and try again." : error.message;
     $("#checkoutError").hidden = false;
+    if (error.status === 409 && state.cart?.id) {
+      try { state.cart = await api(`/carts/${encodeURIComponent(state.cart.id)}`); updateCartCount(); } catch {}
+    }
   } finally {
     submit.disabled = false; submit.textContent = "Place order";
   }
@@ -232,15 +297,15 @@ showHero(0);
 
 $("#categoryGrid").innerHTML = categoryDefinitions.map(([name, detail, symbol]) => `<button class="category-card" data-category-jump="${name}"><span>${symbol}</span><div><h3>${name}</h3><p>${detail}</p></div></button>`).join("");
 $("#accessoryFilters").innerHTML = ['<button class="active" data-accessory-filter="all">All accessories</button>', ...categoryDefinitions.map(([name]) => `<button data-accessory-filter="${name}">${name}</button>`)].join("");
-$("#guideGrid").innerHTML = guides.map(([category, title, summary, symbol]) => `<article class="guide-card"><div class="guide-art" data-symbol="${symbol}"></div><div class="guide-content"><small>${category}</small><h3>${title}</h3><p>${summary}</p></div></article>`).join("");
-
 document.addEventListener("click", async event => {
   const slug = event.target.closest("[data-slug]")?.dataset.slug;
   const sku = event.target.closest("[data-sku]")?.dataset.sku;
   const removeSku = event.target.closest("[data-remove-sku]")?.dataset.removeSku;
+  const quantityButton = event.target.closest("[data-cart-quantity]");
   if (slug) await openProduct(slug);
   if (sku) await addToCart(sku);
   if (removeSku) { await setCartItem(removeSku, 0); closeDialog($("#cartDialog")); await openCart(); }
+  if (quantityButton) { await setCartItem(quantityButton.dataset.cartSku, Number(quantityButton.dataset.cartQuantity)); closeDialog($("#cartDialog")); await openCart(); }
   if (event.target.closest("#continueCheckout")) await openCheckout();
   if (event.target.closest(".close-confirmation")) closeDialog($("#checkoutDialog"));
   const category = event.target.closest("[data-category-jump]")?.dataset.categoryJump;
@@ -275,4 +340,4 @@ const menuButton = $("#menuButton"); const mobileMenu = $("#mobileMenu");
 menuButton.addEventListener("click", () => { const open = menuButton.getAttribute("aria-expanded") === "true"; menuButton.setAttribute("aria-expanded", String(!open)); mobileMenu.hidden = open; });
 mobileMenu.querySelectorAll("a").forEach(link => link.addEventListener("click", () => { mobileMenu.hidden = true; menuButton.setAttribute("aria-expanded", "false"); }));
 
-renderProducts(); renderAccessories(); updateCartCount(); searchProducts();
+renderProducts(); renderAccessories(); updateCartCount(); loadPublishedContent(); searchProducts();

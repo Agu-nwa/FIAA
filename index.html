@@ -16,6 +16,7 @@
     <meta property="og:description" content="Find FIAA brake parts by product number or vehicle, browse car accessories, and learn practical car care." />
     <meta property="og:url" content="https://www.fiaaevolution.com/" />
     <meta property="og:image" content="https://www.fiaaevolution.com/assets/hero/fiaa-products.webp" />
+    <link rel="preload" as="image" href="assets/hero/fiaa-products.webp" fetchpriority="high" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -31,18 +32,18 @@
       <div class="utility-bar">
         <div class="shell utility-inner">
           <p>Brake parts • Car accessories</p>
-          <a href="tel:+2348163321810">Call 0816 332 1810</a>
+          <a href="/pages/contact" data-contact-link hidden>Contact FIAA</a>
         </div>
       </div>
       <div class="shell header-main">
         <a class="brand" href="#home" aria-label="FIAA Evolution home">
-          <img src="assets/fiaa-logo-pack.png" alt="FIAA Evolution" />
+          <img src="assets/fiaa-logo-pack.png" alt="FIAA Evolution" width="1774" height="887" />
         </a>
         <nav class="desktop-nav" aria-label="Primary navigation">
           <a href="#catalogue">Parts catalogue</a>
           <a href="#accessories">Accessories</a>
-          <a href="#guides">Car guide</a>
-          <a href="#support">Support</a>
+          <a href="#guides" data-guide-link hidden>Car guide</a>
+          <a href="#support" data-contact-link hidden>Support</a>
         </nav>
         <div class="header-actions">
           <button class="icon-button" id="openSearch" aria-label="Open search" title="Search">
@@ -60,8 +61,8 @@
       <nav class="mobile-menu" id="mobileMenu" aria-label="Mobile navigation" hidden>
         <a href="#catalogue">Parts catalogue</a>
         <a href="#accessories">Accessories</a>
-        <a href="#guides">Car guide</a>
-        <a href="#support">Support</a>
+        <a href="#guides" data-guide-link hidden>Car guide</a>
+        <a href="#support" data-contact-link hidden>Support</a>
       </nav>
     </header>
 
@@ -69,7 +70,7 @@
       <section class="hero hero-carousel" id="home" aria-label="FIAA Evolution highlights" aria-roledescription="carousel" tabindex="0">
         <div class="hero-track" id="heroTrack">
           <article class="hero-slide is-active" data-slide="0" aria-hidden="false" aria-label="1 of 3: Everything your car needs">
-            <img class="hero-photo" src="assets/hero/fiaa-products.webp" alt="FIAA Evolution brake pads, shoe kits and product packs displayed in a workshop" fetchpriority="high" />
+            <img class="hero-photo" src="assets/hero/fiaa-products.webp" alt="FIAA Evolution brake pads, shoe kits and product packs displayed in a workshop" width="1920" height="1920" fetchpriority="high" />
             <div class="hero-shade"></div>
             <div class="shell slide-content">
               <div class="hero-copy">
@@ -84,33 +85,33 @@
             </div>
           </article>
 
-          <article class="hero-slide" data-slide="1" aria-hidden="true" aria-label="2 of 3: Trusted by everyday transporters">
-            <img class="hero-photo hero-photo-person" src="assets/hero/everyday-transporter.webp" alt="An everyday Nigerian transporter standing beside his working vehicle" loading="lazy" />
+          <article class="hero-slide" data-slide="1" aria-hidden="true" aria-label="2 of 3: Find parts by vehicle">
+            <img class="hero-photo hero-photo-person" src="assets/hero/everyday-transporter.webp" alt="An everyday Nigerian transporter standing beside his working vehicle" width="1920" height="1920" loading="lazy" decoding="async" fetchpriority="low" />
             <div class="hero-shade"></div>
             <div class="shell slide-content">
               <div class="hero-copy">
                 <span class="eyebrow light">People who keep moving</span>
-                <h2>Trusted by everyday transporters.</h2>
-                <p>Built for drivers, traders and businesses that depend on safe performance every single day.</p>
+                <h2>Find published parts for the vehicle you drive.</h2>
+                <p>Search owner-verified catalogue details by make, model, year and fitment position.</p>
                 <div class="hero-actions">
                   <a class="button button-primary" href="#catalogue">Find parts for my car</a>
-                  <a class="button button-ghost" href="#support">Talk to an expert</a>
+                  <a class="button button-ghost" href="#support" data-contact-link hidden>Contact FIAA</a>
                 </div>
               </div>
             </div>
           </article>
 
-          <article class="hero-slide" data-slide="2" aria-hidden="true" aria-label="3 of 3: Safety and quality">
-            <img class="hero-photo hero-photo-road" src="assets/hero/super-quality.webp" alt="FIAA Evolution brake product on a road journey with a pickup truck" loading="lazy" />
+          <article class="hero-slide" data-slide="2" aria-hidden="true" aria-label="3 of 3: Clear product information">
+            <img class="hero-photo hero-photo-road" src="assets/hero/super-quality.webp" alt="FIAA Evolution brake product on a road journey with a pickup truck" width="1920" height="1920" loading="lazy" decoding="async" fetchpriority="low" />
             <div class="hero-shade"></div>
             <div class="shell slide-content">
               <div class="hero-copy">
-                <span class="eyebrow light">Safety first</span>
-                <h2>Quality you can trust on every journey.</h2>
-                <p>Reliable brake products, useful accessories and practical guidance for the road ahead.</p>
+                <span class="eyebrow light">Know what you are choosing</span>
+                <h2>Clear product information for every journey.</h2>
+                <p>Compare published product numbers, vehicle fitments and practical guidance before ordering.</p>
                 <div class="hero-actions">
                   <a class="button button-primary" href="#catalogue">Browse the catalogue</a>
-                  <a class="button button-ghost" href="#guides">Explore Car Guide</a>
+                  <a class="button button-ghost" href="#guides" data-guide-link hidden>Explore Car Guide</a>
                 </div>
               </div>
             </div>
@@ -179,6 +180,10 @@
             <button class="text-button" id="clearFilters" hidden>Clear search</button>
           </div>
           <div class="product-grid" id="partsGrid"></div>
+          <section class="catalogue-reference-results" id="catalogueReferenceResults" aria-labelledby="catalogueReferenceTitle" hidden>
+            <div class="reference-heading"><div><span class="eyebrow">Owner catalogue references</span><h3 id="catalogueReferenceTitle">Matches from the printed catalogues</h3></div><p>Use these product numbers and vehicle applications to identify a part. Confirm the exact vehicle, year, engine and position before ordering; price and availability are not implied.</p></div>
+            <div class="reference-grid" id="catalogueReferenceGrid"></div>
+          </section>
           <div class="empty-state" id="partsEmpty" hidden>
             <div class="empty-icon">?</div><h3 id="partsEmptyTitle">No exact match found</h3><p id="partsEmptyText">Try a shorter product number, a different car name, or contact our team for help.</p><button class="button button-secondary" id="resetSearch">Show all parts</button>
           </div>
@@ -208,22 +213,21 @@
         </div>
       </section>
 
-      <section class="section guide-section" id="guides" aria-labelledby="guidesTitle">
+      <section class="section guide-section" id="guides" aria-labelledby="guidesTitle" hidden>
         <div class="shell">
           <div class="section-heading split-heading">
             <div><span class="eyebrow">Know your car</span><h2 id="guidesTitle">Clear advice, minus the mechanic talk.</h2></div>
-            <a class="text-link" href="#guides">Browse the car guide <span>→</span></a>
+            <p>Only guidance reviewed and published by FIAA appears here.</p>
           </div>
           <div class="guide-grid" id="guideGrid"></div>
         </div>
       </section>
 
-      <section class="support-section" id="support">
+      <section class="support-section" id="support" hidden>
         <div class="shell support-grid">
           <div><span class="eyebrow light">Still not sure?</span><h2>Send us the number—or a photo.</h2><p>Our team can help identify the right part before you pay.</p></div>
           <div class="support-actions">
-            <a class="button whatsapp-button" href="https://wa.me/2348163321810" target="_blank" rel="noreferrer">Chat on WhatsApp</a>
-            <a class="button button-outline-light" href="tel:+2348163321810">Call 0816 332 1810</a>
+            <a class="button button-outline-light" href="/pages/contact">View approved contact details</a>
           </div>
         </div>
       </section>
@@ -231,12 +235,11 @@
 
     <footer class="site-footer">
       <div class="shell footer-grid">
-        <div><a class="brand footer-brand" href="#home"><img src="assets/fiaa-logo-pack.png" alt="FIAA Evolution" /></a><p>Parts, accessories and practical car knowledge—made simple.</p></div>
+        <div><a class="brand footer-brand" href="#home"><img src="assets/fiaa-logo-pack.png" alt="FIAA Evolution" width="1774" height="887" loading="lazy" decoding="async" /></a><p>Parts, accessories and practical car knowledge—made simple.</p></div>
         <div><h2>Shop</h2><a href="#catalogue">Parts catalogue</a><a href="#accessories">Accessories</a><a href="#catalogue">Find by vehicle</a></div>
-        <div><h2>Help</h2><a href="#guides">Car guide</a><a href="/pages/contact">Contact us</a><a href="/pages/delivery">Delivery</a><a href="/pages/returns-refunds">Returns & refunds</a></div>
-        <div><h2>Visit us</h2><p>Shop AW4/12B, New Motor Spare Parts Market, Nkwo Nnewi, Anambra State.</p><p>Mon–Sat, 8:00am–6:00pm</p></div>
+        <div><h2>Help</h2><a href="#guides" data-guide-link hidden>Car guide</a><nav id="publishedHelpLinks" aria-label="Published customer information"></nav></div>
       </div>
-      <div class="shell footer-bottom"><span>© 2026 FIAA Evolution.</span><span>Built for Nigerian roads.</span></div>
+      <div class="shell footer-bottom"><span>© 2026 FIAA Evolution.</span></div>
     </footer>
 
     <nav class="bottom-nav" aria-label="Quick navigation">
@@ -274,7 +277,11 @@
             <label><span>Delivery note <small>(optional)</small></span><textarea name="addressNotes" maxlength="500"></textarea></label>
           </div>
           <label><span>Order note <small>(optional)</small></span><textarea name="customerNote" maxlength="1000"></textarea></label>
-          <div class="checkout-total"><span>Order subtotal</span><strong id="checkoutSubtotal">—</strong></div>
+          <div class="checkout-total" aria-live="polite">
+            <div><span>Subtotal</span><strong id="checkoutSubtotal">—</strong></div>
+            <div><span>Delivery</span><strong id="checkoutDelivery">Choose a method</strong></div>
+            <div class="checkout-grand-total"><span>Total</span><strong id="checkoutTotal">—</strong></div>
+          </div>
           <p class="form-error" id="checkoutError" role="alert" hidden></p>
           <button class="button button-primary checkout-submit" type="submit">Place order</button>
         </form>

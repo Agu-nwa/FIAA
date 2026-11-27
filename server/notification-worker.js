@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-export function createNotificationWorker({ db, providers, workerId = `notification-${randomUUID()}`, logger = console }) {
+export function createNotificationWorker({ db, providers, requiredChannels = [], workerId = `notification-${randomUUID()}`, logger = console }) {
+  const missing = requiredChannels.filter(channel => !providers.has(channel));
+  if (missing.length) throw new Error(`Approved notification adapters are missing for: ${missing.join(", ")}`);
   async function runBatch(batchSize = 20) {
     const claimed = await db.query("select * from claim_notification_jobs($1,$2,$3::interval)", [workerId, batchSize, "5 minutes"]);
     let sent = 0;

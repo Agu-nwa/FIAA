@@ -18,7 +18,9 @@ const configSchema = z.object({
   SERVE_STOREFRONT: booleanFromString.default("true"),
   PUBLIC_INDEXING: booleanFromString.default("false"),
   TRUST_PROXY: booleanFromString.default("false"),
-  PAYMENT_PROVIDER: z.string().regex(/^[a-z0-9][a-z0-9-]{1,49}$/).optional()
+  PAYMENT_PROVIDER: z.string().regex(/^[a-z0-9][a-z0-9-]{1,49}$/).optional(),
+  OBJECT_STORAGE_PROVIDER: z.string().regex(/^[a-z0-9][a-z0-9-]{1,49}$/).optional(),
+  NOTIFICATION_CHANNELS: z.string().optional()
 }).superRefine((value, context) => {
   const identity = [value.ADMIN_OIDC_ISSUER, value.ADMIN_OIDC_AUDIENCE, value.ADMIN_OIDC_JWKS_URL];
   if (identity.some(Boolean) && !identity.every(Boolean)) {
@@ -29,6 +31,19 @@ const configSchema = z.object({
   }
   if (value.NODE_ENV === "production" && !value.PAYMENT_PROVIDER) {
     context.addIssue({ code: "custom", path: ["PAYMENT_PROVIDER"], message: "A live payment provider is required in production" });
+  }
+  if (value.NODE_ENV === "production" && !value.OBJECT_STORAGE_PROVIDER) {
+    context.addIssue({ code: "custom", path: ["OBJECT_STORAGE_PROVIDER"], message: "Verified product image storage is required in production" });
+  }
+  const channels = (value.NOTIFICATION_CHANNELS || "").split(",").map(item => item.trim()).filter(Boolean);
+  if (value.NODE_ENV === "production" && (!channels.includes("whatsapp") || !channels.includes("email"))) {
+    context.addIssue({ code: "custom", path: ["NOTIFICATION_CHANNELS"], message: "Production requires approved whatsapp and email notification adapters" });
+  }
+  if (channels.some(channel => !["email", "whatsapp", "sms", "internal"].includes(channel))) {
+    context.addIssue({ code: "custom", path: ["NOTIFICATION_CHANNELS"], message: "Contains an unsupported notification channel" });
+  }
+  if (value.NODE_ENV === "production" && (!value.ADMIN_DATABASE_URL || !identity.every(Boolean))) {
+    context.addIssue({ code: "custom", path: ["ADMIN_DATABASE_URL"], message: "Dedicated admin database credentials and complete OIDC settings are required in production" });
   }
 });
 
@@ -56,6 +71,8 @@ export function loadConfig(environment = process.env) {
     serveStorefront: parsed.data.SERVE_STOREFRONT,
     publicIndexing: parsed.data.PUBLIC_INDEXING,
     trustProxy: parsed.data.TRUST_PROXY,
-    paymentProvider: parsed.data.PAYMENT_PROVIDER || null
+    paymentProvider: parsed.data.PAYMENT_PROVIDER || null,
+    objectStorageProvider: parsed.data.OBJECT_STORAGE_PROVIDER || null,
+    notificationChannels: (parsed.data.NOTIFICATION_CHANNELS || "").split(",").map(item => item.trim()).filter(Boolean)
   };
 }

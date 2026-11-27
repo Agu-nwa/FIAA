@@ -6,6 +6,8 @@ Mobile-first FIAA storefront, commerce API and governed PostgreSQL catalogue. Th
 
 The application and data-governance foundation are implemented, but launch is not approved yet. Thirty-nine transcribed or proposed records remain deliberately unpublished until FIAA verifies their commercial fields and supplies genuine product photography.
 
+The owner-supplied 216-page brake-pad catalogue and 90-page brake-shoe catalogue are extracted into 1,840 source-backed reference records. These records support product/OEM/vehicle lookup but remain separate from commerce publication: they do not create a price, stock quantity, warranty, axle-position claim or genuine product photograph.
+
 Authoritative verification registers:
 
 - `data/catalogue-verification.csv`
@@ -42,7 +44,7 @@ Production startup fails closed unless `PAYMENT_PROVIDER` names a registered app
 
 ## Local API
 
-Copy `.env.example` to a private environment file and provide a PostgreSQL database containing migrations `001` through `012`.
+Copy `.env.example` to a private environment file and provide a PostgreSQL database containing migrations `001` through `020`.
 
 ```bash
 npm install

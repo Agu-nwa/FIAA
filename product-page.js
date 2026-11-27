@@ -9,13 +9,14 @@ async function request(path, options = {}) {
 }
 
 async function getCart() {
-  const id = localStorage.getItem("fiaaCartId");
+  let id = null;
+  try { id = localStorage.getItem("fiaaCartId"); } catch {}
   if (id) {
     try { return await request(`/carts/${encodeURIComponent(id)}`); }
-    catch { localStorage.removeItem("fiaaCartId"); }
+    catch { try { localStorage.removeItem("fiaaCartId"); } catch {} }
   }
   const cart = await request("/carts", { method: "POST" });
-  localStorage.setItem("fiaaCartId", cart.id);
+  try { localStorage.setItem("fiaaCartId", cart.id); } catch {}
   return cart;
 }
 

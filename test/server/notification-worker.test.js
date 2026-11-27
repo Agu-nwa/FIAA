@@ -28,3 +28,7 @@ test("notification worker fails closed when a channel is not configured", async 
   assert.deepEqual(result, { claimed: 1, sent: 0, failed: 1 });
   assert.match(calls[1].params[2], /No approved whatsapp/);
 });
+
+test("notification worker refuses to start without every required provider", () => {
+  assert.throws(() => createNotificationWorker({ db: {}, providers: new Map([["email", {}]]), requiredChannels: ["email", "whatsapp"] }), /whatsapp/);
+});

@@ -53,6 +53,7 @@ const problems = [];
 const warnings = [];
 const catalogue = readCsv("data/catalogue-verification.csv");
 const accessories = readCsv("data/accessories-verification.csv");
+const sourceCatalogue = JSON.parse(fs.readFileSync(path.join(root, "data/catalogue-source-records.json"), "utf8"));
 
 for (const item of catalogue) {
   const label = `catalogue row ${item.rowNumber} (${item.product_number || "missing product number"})`;
@@ -82,7 +83,24 @@ for (const item of accessories) {
   }
 }
 
+if (sourceCatalogue.schemaVersion !== 1) problems.push("owner catalogue extraction: unsupported schema version");
+if (sourceCatalogue.catalogues?.length !== 2) problems.push("owner catalogue extraction: expected two source catalogues");
+const sourceKeys = new Set();
+for (const record of sourceCatalogue.records || []) {
+  const label = `owner catalogue ${record.catalogueCode || "missing source"}:${record.sourceKey || "missing key"}`;
+  const uniqueKey = `${record.catalogueCode}:${record.sourceKey}`;
+  if (!record.catalogueCode || !record.sourceKey || !["brake_pad", "brake_shoe"].includes(record.kind)) problems.push(`${label}: identity fields are invalid`);
+  if (sourceKeys.has(uniqueKey)) problems.push(`${label}: duplicate source key`); else sourceKeys.add(uniqueKey);
+  if (!Array.isArray(record.sourcePages) || !record.sourcePages.length || record.sourcePages.some(page => !Number.isInteger(page) || page < 1)) problems.push(`${label}: source pages are invalid`);
+  if (!Array.isArray(record.applications) || !Array.isArray(record.warnings)) problems.push(`${label}: applications and warnings must be arrays`);
+}
+const padReference = sourceCatalogue.records?.find(record => record.catalogueCode === "owner-brake-pads-2026" && record.sourceKey === "D1210-8330");
+if (!padReference?.oemReferences?.includes("04465-02240") || !padReference?.applications?.some(item => item.make === "TOYOTA" && item.model === "Corolla")) problems.push("owner brake-pad catalogue control record D1210-8330 was not extracted correctly");
+const shoeReference = sourceCatalogue.records?.find(record => record.catalogueCode === "owner-brake-shoes-2026" && record.fmsi?.includes("S945"));
+if (shoeReference?.itemNumber !== 221 || shoeReference?.dimensions?.radiusMm !== 108.4) problems.push("owner brake-shoe catalogue control record S945 was not extracted correctly");
+
 console.log(`Checked ${catalogue.length} brake catalogue rows and ${accessories.length} accessory rows.`);
+console.log(`Checked ${sourceCatalogue.records?.length || 0} owner-supplied catalogue reference records.`);
 console.log(`${warnings.length} records remain intentionally unpublished.`);
 
 if (problems.length) {

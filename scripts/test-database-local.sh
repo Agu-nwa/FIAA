@@ -24,3 +24,17 @@ createdb -h "$FIAA_TEST_PG_DIR" -p "$FIAA_TEST_PG_PORT" -U "$FIAA_TEST_PG_USER" 
 
 DATABASE_URL="host=$FIAA_TEST_PG_DIR port=$FIAA_TEST_PG_PORT dbname=fiaa_test user=$FIAA_TEST_PG_USER" \
   sh scripts/test-database.sh
+
+DATABASE_URL="host=$FIAA_TEST_PG_DIR port=$FIAA_TEST_PG_PORT dbname=fiaa_test user=$FIAA_TEST_PG_USER" \
+CATALOGUE_APPROVED_BY="Automated catalogue import test" \
+OWNER_APPROVED_CATALOGUE_IMPORT=true \
+  node scripts/import-owner-catalogues.mjs
+
+FIAA_TEST_DSN="host=$FIAA_TEST_PG_DIR port=$FIAA_TEST_PG_PORT dbname=fiaa_test user=$FIAA_TEST_PG_USER"
+test "$(psql "$FIAA_TEST_DSN" -Atc 'select count(*) from catalogue_reference_records')" = "1840"
+test "$(psql "$FIAA_TEST_DSN" -Atc "select source_key from search_catalogue_references('04465-02240',null,null,'brake_pad',1,0)")" = "D1210-8330"
+test "$(psql "$FIAA_TEST_DSN" -Atc "select source_key from search_catalogue_references('S945',null,null,'brake_shoe',1,0)")" = "SHOE-221"
+test "$(psql "$FIAA_TEST_DSN" -Atc "select source_key from search_catalogue_references('S523',null,null,'brake_shoe',1,0)")" = "SHOE-P007-S523"
+
+SOURCE_DATABASE_URL="host=$FIAA_TEST_PG_DIR port=$FIAA_TEST_PG_PORT dbname=fiaa_test user=$FIAA_TEST_PG_USER" \
+  sh scripts/verify-backup-restore.sh

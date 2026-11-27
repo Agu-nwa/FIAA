@@ -14,16 +14,19 @@ Every item requires recorded evidence and an accountable owner. “Configured”
 - [ ] Payment provider contract, live credentials and webhook secret are stored in the secret manager.
 - [ ] Successful, failed, duplicate, delayed and amount-mismatch payment cases pass in sandbox and live low-value testing.
 - [ ] Email/WhatsApp providers and templates are approved; delivery, retry and opt-out behavior is verified.
+- [ ] Production startup fails when any configured payment, image-storage, email or WhatsApp adapter is absent.
 - [ ] Staff OIDC provider, owner accounts, MFA and role assignments are verified.
 
 ## Infrastructure and security
 
 - [ ] Production image digest is recorded and runs as non-root.
 - [ ] Separate API, admin, worker and migration database identities use least privilege.
+- [ ] `/health/ready` reports schema version 21 and returns `503` against an older or newer database.
 - [ ] Migrations and staged PostgreSQL tests pass against the release candidate.
 - [ ] TLS, canonical domain, DNS and trusted-proxy settings are verified.
-- [ ] Encrypted backups, point-in-time recovery and an isolated restore drill pass.
+- [ ] Encrypted backups and point-in-time recovery are enabled; `npm run verify:backup:restore` and the managed-provider recovery drill both pass with recorded evidence.
 - [ ] Security headers, rate limits, CSP and secret scanning pass.
+- [ ] Product object storage satisfies `ops/PRODUCT_IMAGE_STORAGE.md`; signed upload and checksum verification are tested with a genuine image.
 
 ## Quality and discovery
 
@@ -33,6 +36,7 @@ Every item requires recorded evidence and an accountable owner. “Configured”
 - [ ] Cart, delivery, checkout, payment, confirmation, order access and notifications pass end to end.
 - [ ] Performance targets are measured on the deployed production candidate.
 - [ ] Sitemap contains only published pages/products; `PUBLIC_INDEXING=true` only at the approved launch.
+- [ ] The responsive, performance, accessibility and commerce matrix in `ops/QUALITY_ASSURANCE.md` has evidence for the release candidate.
 
 ## Operations
 

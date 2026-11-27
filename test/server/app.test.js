@@ -53,16 +53,54 @@ test("liveness does not require a database connection", async () => {
   const response = await app.inject({ method: "GET", url: "/health/live" });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json(), { status: "ok" });
+  assert.match(response.headers["x-request-id"], /^[0-9a-f]{8}-[0-9a-f-]{27}$/);
   assert.equal(db.calls.length, 0);
 });
 
+test("request correlation uses a fresh application-generated identifier", async () => {
+  const db = database(() => { throw new Error("database should not be queried"); });
+  const app = await application(db);
+  const first = await app.inject({ method: "GET", url: "/health/live", headers: { "x-request-id": "caller-controlled" } });
+  const second = await app.inject({ method: "GET", url: "/health/live" });
+  assert.notEqual(first.headers["x-request-id"], "caller-controlled");
+  assert.notEqual(first.headers["x-request-id"], second.headers["x-request-id"]);
+});
+
 test("readiness verifies the database", async () => {
-  const db = database(async () => ({ rows: [{ ready: 1 }] }));
+  const evidence = { ready: true, schemaVersion: 21, expectedSchemaVersion: 21 };
+  const db = database(async () => ({ rows: [{ readiness: evidence }] }));
   const app = await application(db);
   const response = await app.inject({ method: "GET", url: "/health/ready" });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), { status: "ready" });
-  assert.equal(db.calls[0].text, "select 1 as ready");
+  assert.deepEqual(response.json(), { status: "ready", database: evidence });
+  assert.equal(db.calls[0].text, "select application_readiness($1) as readiness");
+  assert.deepEqual(db.calls[0].params, [21]);
+});
+
+test("readiness rejects a database migration mismatch", async () => {
+  const db = database(async () => ({ rows: [{ readiness: { ready: false, schemaVersion: 20, expectedSchemaVersion: 21 } }] }));
+  const app = await application(db);
+  const response = await app.inject({ method: "GET", url: "/health/ready" });
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.json().status, "not-ready");
+});
+
+test("owner catalogue search returns source-backed references without commerce claims", async () => {
+  const id = "0068f486-d9cb-4201-8fe2-6194025b787e";
+  const db = database(async text => {
+    assert.equal(text, "select * from search_catalogue_references($1,$2,$3,$4,$5,$6)");
+    return { rows: [{ id, source_key: "D1210-8330", product_kind: "brake_pad", source_pages: [1], oem_references: ["04465-02240"], manufacturer_numbers: [], fmsi_references: [], dimensions: { widthMm: 139, heightMm: 56.1, thicknessMm: 17.3 }, applications: [{ make: "TOYOTA", model: "Corolla", raw: "TOYOTA » Corolla" }], extraction_warnings: [], catalogue_code: "owner-brake-pads-2026", catalogue_title: "Owner Brake Pads Stock Catalogue" }] };
+  });
+  const app = await application(db);
+  const response = await app.inject({ method: "GET", url: "/v1/catalogue-references?q=04465-02240&make=Toyota&kind=brake_pad&limit=10" });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(db.calls[0].params, ["04465-02240", "Toyota", null, "brake_pad", 10, 0]);
+  assert.equal(response.json().items[0].productNumber, "D1210-8330");
+  assert.equal(response.json().items[0].applications[0].model, "Corolla");
+  assert.equal("price" in response.json().items[0], false);
+  assert.equal("stock" in response.json().items[0], false);
+  const empty = await app.inject({ method: "GET", url: "/v1/catalogue-references" });
+  assert.equal(empty.statusCode, 400);
 });
 
 test("search validates filters and maps database money safely", async () => {
@@ -101,8 +139,8 @@ test("product and content routes return public records and safe not-found respon
       short_description: "Front brake pad set", description: "Verified product description", axle_position: "front",
       currency: "NGN", amount_minor: 125000, available_quantity: 8, width_mm: "120.5", height_mm: null,
       thickness_mm: "16.0", warranty_text: "Published warranty terms apply.",
-      images: [{ storageKey: "products/D5468/main image.webp", alt: "FIAA D5468 brake pad", role: "primary", width: 1200, height: 900 }],
-      oem_references: [{ reference: "04465-0E010" }], fitments: [{ make: "Toyota", model: "Camry", yearStart: 2012, yearEnd: 2017 }]
+      images: [{ storageKey: "products/D5468/main image.webp", alt: "FIAA D5468 brake pad", role: "primary", width: 1200, height: 900 }, { storageKey: "products/D5468/pack.webp", alt: "FIAA D5468 package", role: "packaging", width: 800, height: 800 }],
+      oem_references: [{ reference: "04465-0E010" }], fitments: [{ make: "Toyota", model: "Camry", yearFrom: 2012, yearTo: 2017, engine: "2.5L", position: "front" }]
     }] };
     return { rows: [] };
   });
@@ -118,6 +156,14 @@ test("product and content routes return public records and safe not-found respon
   assert.match(page.body, /<link rel="canonical" href="https:\/\/www\.fiaaevolution\.com\/products\/fiaa-d5468-front-brake-pad">/);
   assert.match(page.body, /"@type":"Product"/);
   assert.match(page.body, /data-sku="D5468"/);
+  assert.match(page.body, /Skip to product information/);
+  assert.match(page.body, /aria-label="Breadcrumb"/);
+  assert.match(page.body, /Toyota · Camry · 2012–2017 · 2.5L · Front/);
+  assert.match(page.body, /<dt>Width<\/dt><dd>120.5 mm<\/dd>/);
+  assert.match(page.body, /Published warranty terms apply/);
+  assert.match(page.body, /products\/D5468\/pack\.webp/);
+  assert.match(page.body, /"mpn":"D5468"/);
+  assert.match(page.body, /https:\/\/schema\.org\/NewCondition/);
   const pageNonce = page.body.match(/application\/ld\+json" nonce="([^"]+)"/)?.[1];
   assert.ok(pageNonce);
   assert.match(page.headers["content-security-policy"], new RegExp(`nonce-${pageNonce}`));
@@ -141,6 +187,24 @@ test("published content pages render durable metadata and sanitized owner conten
   assert.match(response.body, /Approved wording/);
   assert.match(response.body, /href="https:\/\/www\.fiaaevolution\.com\/support"/);
   assert.doesNotMatch(response.body, /<script|onclick|javascript:/);
+});
+
+test("content discovery lists only the public view fields needed for customer navigation", async () => {
+  const db = database(async text => {
+    assert.match(text, /from public_content_pages/);
+    return { rows: [
+      { slug: "contact", title: "Contact us", page_type: "support", excerpt: "How to reach FIAA.", published_at: "2026-09-29T12:00:00.000Z" },
+      { slug: "delivery", title: "Delivery", page_type: "policy", excerpt: null, published_at: "2026-09-30T12:00:00.000Z" }
+    ] };
+  });
+  const app = await application(db);
+  const response = await app.inject({ method: "GET", url: "/v1/content" });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { items: [
+    { slug: "contact", title: "Contact us", pageType: "support", excerpt: "How to reach FIAA.", publishedAt: "2026-09-29T12:00:00.000Z" },
+    { slug: "delivery", title: "Delivery", pageType: "policy", excerpt: null, publishedAt: "2026-09-30T12:00:00.000Z" }
+  ] });
+  assert.doesNotMatch(db.calls[0].text, /body_html|meta_description/);
 });
 
 test("cart creation stores only a token hash and sets a checkout-compatible secure cookie", async () => {
@@ -315,6 +379,14 @@ test("production application refuses to start without the selected payment adapt
   );
 });
 
+test("production application refuses to start without verified image storage", async () => {
+  const paymentProviders = new Map([["approved-provider", {}]]);
+  await assert.rejects(
+    () => buildApp({ db: database(), adminDb: database(), adminAuthenticator: { authenticate() {} }, config: { ...config, nodeEnv: "production", paymentProvider: "approved-provider" }, paymentProviders }),
+    /verified object storage adapter/
+  );
+});
+
 test("delivery methods expose only database-approved choices and server fees", async () => {
   const db = database(async text => {
     assert.equal(text, "select * from public_delivery_methods");
@@ -330,7 +402,7 @@ test("customer order lookup accepts only a matching private cookie or bearer tok
   let receivedHash;
   const db = database(async (_text, params) => {
     receivedHash = params[1];
-    return { rows: [{ order: { orderNumber: "FIAA-20260927-001000", status: "paid", currency: "NGN", subtotalMinor: 1, deliveryMinor: 0, discountMinor: 0, totalMinor: 1, placedAt: "2026-09-27T12:00:00.000Z", items: [{ sku: "A", name: "Accessory", quantity: 1, unitAmountMinor: 1, lineAmountMinor: 1 }] } }] };
+    return { rows: [{ order: { orderNumber: "FIAA-20260927-001000", status: "shipped", currency: "NGN", subtotalMinor: 1, deliveryMinor: 0, discountMinor: 0, totalMinor: 1, placedAt: "2026-09-27T12:00:00.000Z", updatedAt: "2026-09-28T12:00:00.000Z", deliveryMethod: { code: "pickup", name: "Pickup" }, payment: { status: "successful", paidAt: "2026-09-27T12:05:00.000Z" }, shipment: { carrier: "DHL", trackingNumber: "TRACK-1", status: "in_transit" }, items: [{ sku: "A", name: "Accessory", quantity: 1, unitAmountMinor: 1, lineAmountMinor: 1 }] } }] };
   });
   const app = await application(db);
   const unauthorized = await app.inject({ method: "GET", url: "/v1/orders/FIAA-20260927-001000" });
@@ -338,6 +410,9 @@ test("customer order lookup accepts only a matching private cookie or bearer tok
   const token = "A".repeat(43);
   const response = await app.inject({ method: "GET", url: "/v1/orders/FIAA-20260927-001000", headers: { authorization: `Bearer ${token}` } });
   assert.equal(response.statusCode, 200);
+  assert.equal(response.json().payment.status, "successful");
+  assert.equal(response.json().shipment.trackingNumber, "TRACK-1");
+  assert.equal(response.json().deliveryMethod.name, "Pickup");
   assert.match(receivedHash, /^[a-f0-9]{64}$/);
 
   const cookieResponse = await app.inject({ method: "GET", url: "/v1/orders/FIAA-20260927-001000", headers: { cookie: `fiaa_order=${token}` } });
@@ -406,6 +481,85 @@ test("admin routes fail closed and inject verified staff identity transactionall
   const changed = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/status`, headers: { authorization: "Bearer valid-staff-token" }, payload: { status: "review", reason: "Ready for owner review" } });
   assert.equal(changed.statusCode, 200);
   assert.equal(changed.json().status, "review");
+});
+
+test("admin product drafts are validated and saved through the governed function", async () => {
+  const productId = "0068f486-d9cb-4201-8fe2-6194025b787e";
+  const db = database(async text => {
+    if (text.includes("set_config")) return { rows: [] };
+    if (text.includes("admin_save_product")) return { rows: [{
+      id: productId, sku: "D5468", slug: "fiaa-d5468-front-brake-pad", name: "FIAA D5468 Front Brake Pad",
+      product_kind: "brake_pad", publication_status: "draft", updated_at: "2026-09-30T12:00:00.000Z"
+    }] };
+    return { rows: [] };
+  });
+  const app = await buildApp({ db, adminDb: db, config, adminAuthenticator: { async authenticate() { return { subject: "identity|catalogue-1" }; } } });
+  test.after(() => app.close());
+  const payload = {
+    sku: "d5468", slug: "fiaa-d5468-front-brake-pad", name: "FIAA D5468 Front Brake Pad",
+    productKind: "brake_pad", categorySlug: "brake-pads", shortDescription: "Front brake pad set",
+    description: "Owner-supplied product description", axlePosition: "front",
+    widthMm: 120.5, heightMm: 55, thicknessMm: 16,
+    changeReason: "Initial catalogue transcription"
+  };
+  const created = await app.inject({ method: "POST", url: "/v1/admin/products/drafts", headers: { authorization: "Bearer valid" }, payload });
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.json().sku, "D5468");
+  const saveQuery = db.calls.find(call => call.text.includes("admin_save_product"));
+  assert.deepEqual(saveQuery.params, [null, "d5468", "fiaa-d5468-front-brake-pad", "FIAA D5468 Front Brake Pad", "brake_pad", "brake-pads", "Front brake pad set", "Owner-supplied product description", "front", 120.5, 55, 16, null, "Initial catalogue transcription"]);
+
+  const invalid = await app.inject({ method: "POST", url: "/v1/admin/products/drafts", headers: { authorization: "Bearer valid" }, payload: { ...payload, slug: "Invalid Slug" } });
+  assert.equal(invalid.statusCode, 400);
+});
+
+test("admin catalogue evidence, prices, inventory and image metadata use governed operations", async () => {
+  const productId = "0068f486-d9cb-4201-8fe2-6194025b787e";
+  const childId = "d62a06f7-0cc4-4d31-b05f-08e0861b32d2";
+  const db = database(async text => {
+    if (text.includes("set_config")) return { rows: [] };
+    if (text.includes("admin_save_oem_reference")) return { rows: [{ id: childId, product_id: productId, reference: "04465-0E010", manufacturer: "Toyota" }] };
+    if (text.includes("admin_save_fitment")) return { rows: [{ id: childId, product_id: productId, owner_verified_at: null, updated_at: "2026-10-01T12:00:00Z" }] };
+    if (text.includes("admin_set_product_price")) return { rows: [{ id: childId, product_id: productId, currency: "NGN", amount_minor: "125000", valid_from: "2026-10-01T12:00:00Z", approved_at: "2026-10-01T12:00:00Z", approved_by: "Owner" }] };
+    if (text.includes("admin_set_inventory")) return { rows: [{ product_id: productId, location_id: childId, quantity_on_hand: 8, quantity_reserved: 0, reorder_level: 2, updated_at: "2026-10-01T12:00:00Z" }] };
+    if (text.includes("admin_register_product_image")) return { rows: [{ id: childId, product_id: productId, storage_key: `products/${productId}/main.webp`, alt_text: "FIAA D5468 brake pad", image_role: "primary", owner_verified_at: null }] };
+    return { rows: [] };
+  });
+  const checksum = "a".repeat(64);
+  const objectStorage = {
+    async createUploadAuthorization(input) { return { storageKey: `products/${input.productId}/main.webp`, uploadUrl: "https://uploads.example.com/signed", method: "PUT", headers: { "content-type": input.mimeType }, expiresAt: "2026-10-01T12:10:00Z" }; },
+    async verifyObject(input) { return { exists: true, checksumSha256: input.checksumSha256, contentType: input.mimeType, sizeBytes: 102400 }; }
+  };
+  const app = await buildApp({ db, adminDb: db, config, objectStorage, adminAuthenticator: { async authenticate() { return { subject: "identity|staff-1" }; } } });
+  test.after(() => app.close());
+  const headers = { authorization: "Bearer valid" };
+  const oem = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/oem-references`, headers, payload: { reference: "04465-0E010", manufacturer: "Toyota", changeReason: "Owner catalogue source supplied" } });
+  assert.equal(oem.statusCode, 201);
+  const fitment = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/fitments`, headers, payload: { make: "Toyota", model: "Camry", yearFrom: 2012, yearTo: 2017, axlePosition: "front", sourceReference: "Owner catalogue page 12", ownerVerified: false, changeReason: "Fitment transcribed from owner catalogue" } });
+  assert.equal(fitment.statusCode, 201);
+  const price = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/prices`, headers, payload: { currency: "NGN", amountMinor: 125000, changeReason: "Owner approved selling price" } });
+  assert.equal(price.statusCode, 201); assert.equal(price.json().amountMinor, 125000);
+  const inventory = await app.inject({ method: "PUT", url: `/v1/admin/products/${productId}/inventory`, headers, payload: { locationCode: "MAIN", locationName: "Main warehouse", quantityOnHand: 8, reorderLevel: 2, changeReason: "Physical stock count completed" } });
+  assert.equal(inventory.statusCode, 200); assert.equal(inventory.json().quantityOnHand, 8);
+  const upload = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/image-uploads`, headers, payload: { mimeType: "image/webp", checksumSha256: checksum, fileSizeBytes: 102400 } });
+  assert.equal(upload.statusCode, 201); assert.match(upload.json().uploadUrl, /^https:/);
+  const image = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/images`, headers, payload: { storageKey: `products/${productId}/main.webp`, altText: "FIAA D5468 brake pad", imageRole: "primary", widthPx: 1200, heightPx: 900, mimeType: "image/webp", checksumSha256: checksum, position: 0, ownerVerified: false, changeReason: "Genuine product image uploaded" } });
+  assert.equal(image.statusCode, 201);
+  const badYears = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/fitments`, headers, payload: { make: "Toyota", model: "Camry", yearFrom: 2018, yearTo: 2012, axlePosition: "front", sourceReference: "Catalogue", changeReason: "Invalid test range" } });
+  assert.equal(badYears.statusCode, 400);
+});
+
+test("product image registration fails closed without verified object storage", async () => {
+  const productId = "0068f486-d9cb-4201-8fe2-6194025b787e";
+  const db = database(async text => text.includes("set_config") ? { rows: [] } : { rows: [] });
+  const app = await buildApp({ db, adminDb: db, config, adminAuthenticator: { async authenticate() { return { subject: "identity|owner" }; } } });
+  test.after(() => app.close());
+  const headers = { authorization: "Bearer valid" };
+  const checksum = "a".repeat(64);
+  const upload = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/image-uploads`, headers, payload: { mimeType: "image/webp", checksumSha256: checksum, fileSizeBytes: 1000 } });
+  assert.equal(upload.statusCode, 503);
+  const image = await app.inject({ method: "POST", url: `/v1/admin/products/${productId}/images`, headers, payload: { storageKey: `products/${productId}/main.webp`, altText: "FIAA brake pad", imageRole: "primary", widthPx: 100, heightPx: 100, mimeType: "image/webp", checksumSha256: checksum, position: 0, changeReason: "Owner supplied genuine image" } });
+  assert.equal(image.statusCode, 503);
+  assert.equal(db.calls.some(call => call.text.includes("admin_register_product_image")), false);
 });
 
 test("admin catalogue and order lists are role-gated, filtered and paginated", async () => {
@@ -540,4 +694,25 @@ test("admin content drafting sanitizes HTML and launch readiness remains owner-g
   assert.equal(readiness.statusCode, 200);
   assert.equal(readiness.json().requiredContentReady, false);
   assert.equal(readiness.json().content.length, 2);
+});
+
+test("owner staff administration is filtered, paginated and governed", async () => {
+  const staffId = "0068f486-d9cb-4201-8fe2-6194025b787e";
+  const db = database(async text => {
+    if (text.includes("set_config") || text.includes("require_staff_role")) return { rows: [] };
+    if (text.includes("from staff_profiles where")) return { rows: [{ id: staffId, auth_subject: "oidc|catalogue-1", full_name: "Catalogue One", role: "catalogue_manager", is_active: true, created_at: "2026-10-01T12:00:00Z", updated_at: "2026-10-01T12:00:00Z", total_count: 1 }] };
+    if (text.includes("admin_save_staff_profile")) return { rows: [{ id: staffId, auth_subject: "oidc|catalogue-1", full_name: "Catalogue One", role: "catalogue_manager", is_active: true, created_at: "2026-10-01T12:00:00Z", updated_at: "2026-10-01T12:00:00Z" }] };
+    return { rows: [] };
+  });
+  const app = await buildApp({ db, adminDb: db, config, adminAuthenticator: { async authenticate() { return { subject: "identity|owner" }; } } });
+  test.after(() => app.close());
+  const headers = { authorization: "Bearer valid" };
+  const list = await app.inject({ method: "GET", url: "/v1/admin/staff?q=Catalogue&role=catalogue_manager&active=true&limit=10&offset=2", headers });
+  assert.equal(list.statusCode, 200); assert.equal(list.json().total, 1);
+  const listQuery = db.calls.find(call => call.text.includes("from staff_profiles where"));
+  assert.deepEqual(listQuery.params, ["catalogue_manager", true, "Catalogue", 10, 2]);
+  const created = await app.inject({ method: "POST", url: "/v1/admin/staff", headers, payload: { authSubject: "oidc|catalogue-1", fullName: "Catalogue One", role: "catalogue_manager", isActive: true, changeReason: "Owner approved new colleague" } });
+  assert.equal(created.statusCode, 201); assert.equal(created.json().role, "catalogue_manager");
+  const saveQuery = db.calls.find(call => call.text.includes("admin_save_staff_profile"));
+  assert.deepEqual(saveQuery.params, [null, "oidc|catalogue-1", "Catalogue One", "catalogue_manager", true, "Owner approved new colleague"]);
 });

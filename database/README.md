@@ -129,3 +129,23 @@ Apply `010_delivery_discovery.sql` after runtime roles. It exposes only active, 
 Apply `011_order_governance.sql` after delivery discovery. It adds audited, role-restricted fulfilment transitions, prevents staff from bypassing verified payment/refund processing, rejects invalid workflow jumps, and requires a carrier plus tracking number before an order can be marked shipped.
 
 Apply `012_shipment_governance.sql` after order governance. It provides role-restricted carrier/tracking creation, validates shipment status transitions, records dispatch/delivery timestamps, writes audit evidence and activates the existing shipment notification outbox trigger.
+
+Apply `013_product_drafting.sql` after shipment governance. It permits owners/catalogue managers to create and revise structured product drafts, audits the reason, and automatically returns changed approved or published facts to unverified review.
+
+Apply `014_catalogue_operations.sql` after product drafting. It provides role-restricted, audited operations for OEM references, owner-verifiable fitments and genuine-image metadata, owner-approved prices, and physical inventory counts. Any customer-visible catalogue change withdraws previous product approval for renewed review.
+
+Apply `015_admin_least_privilege.sql` after catalogue operations. It removes direct staff-role table writes, retaining read access and explicit execution of audited governance functions only.
+
+Apply `016_staff_governance.sql` after least-privilege enforcement. It gives owners an audited staff identity-mapping workflow and prevents self-disablement, self-demotion, identity remapping and removal of the last active owner.
+
+Apply `017_runtime_readiness.sql` after staff governance. It exposes least-privilege evidence that the running application and database migration versions match.
+
+Apply `018_search_accuracy.sql` after runtime readiness. It ranks each normalized SKU/OEM reference independently, correlates make/model/year to one verified fitment, and rejects punctuation-only broad matches.
+
+Apply `019_checkout_currency_integrity.sql` after search accuracy. It rejects mixed-currency cart lines and delivery methods whose currency differs from every item in the cart.
+
+Apply `020_customer_fulfilment_visibility.sql` after checkout currency integrity. It adds private-token-protected customer visibility for payment status, delivery method and shipment tracking without exposing addresses, contact details, provider payloads or internal notes.
+
+Apply `021_owner_catalogue_references.sql` after customer fulfilment visibility. It stores owner-supplied pad and shoe catalogue evidence separately from commerce products and exposes normalized reference/vehicle search without implying live price, stock, warranty, image or publication approval.
+
+Generate the controlled extraction with `npm run extract:catalogues`. Review `data/catalogue-source-records.json`, then import it only after explicit owner approval with `DATABASE_URL=... OWNER_APPROVED_CATALOGUE_IMPORT=true CATALOGUE_APPROVED_BY="<name>" npm run import:catalogues`. The import is idempotent and keeps the source file checksum, page references and extraction warnings.

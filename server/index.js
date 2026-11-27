@@ -2,12 +2,13 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createDatabase } from "./db.js";
 import { createOidcAdminAuthenticator } from "./admin-auth.js";
+import { productionLoggerOptions } from "./logger.js";
 
 const config = loadConfig();
 const db = createDatabase(config);
 const adminDb = config.adminDatabaseUrl ? createDatabase(config, { connectionString: config.adminDatabaseUrl, applicationName: "fiaa-administration-api" }) : null;
 const adminAuthenticator = config.adminOidc ? createOidcAdminAuthenticator(config.adminOidc) : null;
-const app = await buildApp({ db, adminDb, adminAuthenticator, config, logger: { level: config.nodeEnv === "production" ? "info" : "debug" } });
+const app = await buildApp({ db, adminDb, adminAuthenticator, config, logger: productionLoggerOptions(config.nodeEnv) });
 
 let closing = false;
 async function shutdown(signal) {

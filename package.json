@@ -15,7 +15,10 @@
     "test:server": "node --test test/server",
     "test:database": "sh scripts/test-database.sh",
     "test:database:local": "sh scripts/test-database-local.sh",
+    "verify:backup:restore": "sh scripts/verify-backup-restore.sh",
     "validate:data": "node scripts/validate-production-data.mjs",
+    "extract:catalogues": "node scripts/extract-owner-catalogues.mjs",
+    "import:catalogues": "node scripts/import-owner-catalogues.mjs",
     "validate:api": "ruby scripts/validate-openapi.rb",
     "validate": "npm run validate:data && npm run validate:api && npm test"
   },

@@ -5,10 +5,13 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import staticFiles from "@fastify/static";
 import sanitizeHtml from "sanitize-html";
+import { randomUUID } from "node:crypto";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { assetUrl, createOpaqueToken, deriveOpaqueToken, hashOpaqueToken, money, problem } from "./lib.js";
+
+const EXPECTED_SCHEMA_VERSION = 21;
 
 const uuid = z.string().uuid();
 const searchQuery = z.object({
@@ -20,6 +23,14 @@ const searchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(24),
   offset: z.coerce.number().int().min(0).default(0)
 });
+const catalogueReferenceQuery = z.object({
+  q: z.string().trim().max(120).optional(),
+  make: z.string().trim().max(80).optional(),
+  model: z.string().trim().max(100).optional(),
+  kind: z.enum(["brake_pad", "brake_shoe"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(24),
+  offset: z.coerce.number().int().min(0).default(0)
+}).refine(value => Boolean(value.q || value.make || value.model), { message: "Enter a product/OEM number or vehicle make/model" });
 const slugParam = z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
 const cartParam = z.object({ cartId: uuid });
 const cartItemParam = z.object({ cartId: uuid, sku: z.string().min(1).max(100) });
@@ -45,6 +56,55 @@ const providerParam = z.object({ provider: z.string().regex(/^[a-z0-9][a-z0-9-]{
 const productAdminParam = z.object({ productId: uuid });
 const contentAdminParam = z.object({ pageId: uuid });
 const productStatusBody = z.object({ status: z.enum(["draft", "review", "approved", "published", "archived"]), reason: z.string().trim().min(5).max(1000) }).strict();
+const saveProductBody = z.object({
+  productId: uuid.nullable().optional(),
+  sku: z.string().trim().min(1).max(100),
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  name: z.string().trim().min(2).max(200),
+  productKind: z.enum(["brake_pad", "brake_shoe", "fitting_kit", "accessory"]),
+  categorySlug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  shortDescription: z.string().trim().max(500).nullable().optional(),
+  description: z.string().trim().max(10000).nullable().optional(),
+  axlePosition: z.enum(["front", "rear", "front_or_rear", "not_applicable"]).nullable().optional(),
+  widthMm: z.number().positive().max(10000).nullable().optional(),
+  heightMm: z.number().positive().max(10000).nullable().optional(),
+  thicknessMm: z.number().positive().max(10000).nullable().optional(),
+  warrantyText: z.string().trim().max(2000).nullable().optional(),
+  changeReason: z.string().trim().min(5).max(1000)
+}).strict();
+const oemReferenceBody = z.object({
+  referenceId: uuid.nullable().optional(), reference: z.string().trim().min(1).max(200),
+  manufacturer: z.string().trim().max(120).nullable().optional(), changeReason: z.string().trim().min(5).max(1000)
+}).strict();
+const fitmentBody = z.object({
+  fitmentId: uuid.nullable().optional(), make: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(120),
+  yearFrom: z.number().int().min(1900).max(2200).nullable().optional(), yearTo: z.number().int().min(1900).max(2200).nullable().optional(),
+  engine: z.string().trim().max(100).nullable().optional(), trim: z.string().trim().max(120).nullable().optional(),
+  bodyStyle: z.string().trim().max(100).nullable().optional(), axlePosition: z.enum(["front", "rear", "front_or_rear"]),
+  notes: z.string().trim().max(1000).nullable().optional(), sourceReference: z.string().trim().min(2).max(500),
+  ownerVerified: z.boolean().default(false), changeReason: z.string().trim().min(5).max(1000)
+}).strict().refine(value => value.yearFrom == null || value.yearTo == null || value.yearTo >= value.yearFrom, { path: ["yearTo"], message: "Year to must not be earlier than year from" });
+const productPriceBody = z.object({
+  currency: z.string().regex(/^[A-Z]{3}$/), amountMinor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  validFrom: z.string().datetime({ offset: true }).nullable().optional(), changeReason: z.string().trim().min(5).max(1000)
+}).strict();
+const inventoryBody = z.object({
+  locationCode: z.string().trim().min(1).max(50), locationName: z.string().trim().min(2).max(150),
+  quantityOnHand: z.number().int().nonnegative().max(1000000000), reorderLevel: z.number().int().nonnegative().max(1000000000),
+  changeReason: z.string().trim().min(5).max(1000)
+}).strict();
+const productImageBody = z.object({
+  imageId: uuid.nullable().optional(), storageKey: z.string().trim().min(3).max(500), altText: z.string().trim().min(3).max(300),
+  imageRole: z.enum(["primary", "gallery", "packaging", "dimension_diagram"]), widthPx: z.number().int().positive().max(50000),
+  heightPx: z.number().int().positive().max(50000), mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/avif"]),
+  checksumSha256: z.string().regex(/^[a-f0-9]{64}$/), position: z.number().int().min(0).max(1000),
+  ownerVerified: z.boolean().default(false), changeReason: z.string().trim().min(5).max(1000)
+}).strict();
+const imageUploadBody = z.object({
+  mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/avif"]),
+  checksumSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  fileSizeBytes: z.number().int().positive().max(15 * 1024 * 1024)
+}).strict();
 const publishContentBody = z.object({ reason: z.string().trim().min(5).max(1000) }).strict();
 const saveContentBody = z.object({
   pageId: uuid.nullable().optional(),
@@ -87,6 +147,15 @@ const adminContentListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
   offset: z.coerce.number().int().min(0).default(0)
 });
+const adminStaffListQuery = z.object({
+  q: z.string().trim().max(120).optional(), role: z.enum(["owner", "catalogue_manager", "order_manager", "content_manager", "support"]).optional(),
+  active: z.enum(["true", "false"]).transform(value => value === "true").optional(), limit: z.coerce.number().int().min(1).max(100).default(25), offset: z.coerce.number().int().min(0).default(0)
+});
+const saveStaffBody = z.object({
+  staffId: uuid.nullable().optional(), authSubject: z.string().trim().min(2).max(300), fullName: z.string().trim().min(2).max(150),
+  role: z.enum(["owner", "catalogue_manager", "order_manager", "content_manager", "support"]), isActive: z.boolean(),
+  changeReason: z.string().trim().min(5).max(1000)
+}).strict();
 
 function parseOrReply(schema, value, request, reply) {
   const result = schema.safeParse(value);
@@ -173,7 +242,11 @@ function mapOrder(order) {
       sku: item.sku, name: item.name, quantity: Number(item.quantity),
       unitPrice: money(currency, item.unitAmountMinor), lineTotal: money(currency, item.lineAmountMinor)
     })),
-    placedAt: order.placedAt
+    deliveryMethod: order.deliveryMethod || null,
+    payment: order.payment || null,
+    shipment: order.shipment || null,
+    placedAt: order.placedAt,
+    updatedAt: order.updatedAt || order.placedAt
   };
 }
 
@@ -189,16 +262,21 @@ function productDocument(row, config, scriptNonce) {
   const product = mapProductDetail(row, config);
   const canonical = `${config.publicWebOrigin.replace(/\/$/, "")}/products/${encodeURIComponent(product.slug)}`;
   const title = `${product.sku} — ${product.name} | FIAA Evolution`;
-  const fitments = product.fitments.map(item => [item.make, item.model, item.yearFrom && item.yearTo ? `${item.yearFrom}–${item.yearTo}` : item.yearFrom || item.yearTo, item.engine, item.trim].filter(Boolean).join(" "));
+  const fitments = product.fitments.map(item => [item.make, item.model, item.yearFrom && item.yearTo ? `${item.yearFrom}–${item.yearTo}` : item.yearFrom || item.yearTo, item.engine, item.trim, positionLabelServer(item.position)].filter(Boolean).join(" · "));
   const structured = JSON.stringify({
     "@context": "https://schema.org", "@type": "Product", name: product.name, sku: product.sku,
+    mpn: product.sku, category: product.category,
     description: product.shortDescription, image: product.images.map(image => image.url),
     brand: { "@type": "Brand", name: "FIAA Evolution" },
     offers: { "@type": "Offer", url: canonical, priceCurrency: product.price.currency,
-      price: (product.price.amountMinor / 100).toFixed(2), availability: product.availableQuantity > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock" }
+      price: (product.price.amountMinor / 100).toFixed(2), itemCondition: "https://schema.org/NewCondition",
+      availability: product.availableQuantity > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+      seller: { "@type": "Organization", name: "FIAA Evolution" } }
   }).replace(/</g, "\\u003c");
   const moneyText = new Intl.NumberFormat("en-NG", { style: "currency", currency: product.price.currency }).format(product.price.amountMinor / 100);
-  return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(title)}</title><meta name="description" content="${html(product.shortDescription)}"><link rel="canonical" href="${html(canonical)}"><meta property="og:type" content="product"><meta property="og:title" content="${html(title)}"><meta property="og:description" content="${html(product.shortDescription)}"><meta property="og:url" content="${html(canonical)}">${product.primaryImage ? `<meta property="og:image" content="${html(product.primaryImage.url)}">` : ""}<link rel="stylesheet" href="/styles.css"><script type="application/ld+json" nonce="${html(scriptNonce)}">${structured}</script></head><body class="product-page"><header class="product-page-header"><div class="shell"><a href="/" aria-label="FIAA Evolution home"><img src="/assets/fiaa-logo-pack.png" alt="FIAA Evolution" width="142" height="56"></a><a class="button button-secondary" href="/#catalogue">Back to catalogue</a></div></header><main class="shell product-detail-page"><div class="product-detail-media">${product.primaryImage ? `<img src="${html(product.primaryImage.url)}" alt="${html(product.primaryImage.alt)}" width="${product.primaryImage.width}" height="${product.primaryImage.height}">` : ""}</div><article class="product-detail-copy"><span class="eyebrow">${html(product.category)}</span><h1>${html(product.sku)}</h1><h2>${html(product.name)}</h2><p class="product-lead">${html(product.description)}</p><div class="product-page-price"><strong>${html(moneyText)}</strong><span>${product.availableQuantity > 0 ? "Available" : "Currently unavailable"}</span></div>${fitments.length ? `<section class="product-page-fitment"><h3>Verified vehicle fitment</h3><ul>${fitments.map(item => `<li>${html(item)}</li>`).join("")}</ul></section>` : ""}<dl class="spec-list"><div><dt>Product number</dt><dd>${html(product.sku)}</dd></div>${product.axlePosition && product.axlePosition !== "not_applicable" ? `<div><dt>Position</dt><dd>${html(positionLabelServer(product.axlePosition))}</dd></div>` : ""}${product.oemReferences.length ? `<div><dt>OEM references</dt><dd>${product.oemReferences.map(html).join(", ")}</dd></div>` : ""}</dl>${product.availableQuantity > 0 ? `<button class="button button-primary product-page-add" data-sku="${html(product.sku)}">Add to cart</button>` : ""}<p class="product-page-status" role="status" aria-live="polite"></p></article></main><script src="/product-page.js" defer></script></body></html>`;
+  const dimensions = [["Width", product.widthMm], ["Height", product.heightMm], ["Thickness", product.thicknessMm]].filter(([, value]) => value != null);
+  const gallery = product.images.map((image, index) => `<li><img src="${html(image.url)}" alt="${html(image.alt)}" width="${image.width}" height="${image.height}"${index ? ' loading="lazy"' : ""}></li>`).join("");
+  return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(title)}</title><meta name="description" content="${html(product.shortDescription)}"><link rel="canonical" href="${html(canonical)}"><meta property="og:type" content="product"><meta property="og:title" content="${html(title)}"><meta property="og:description" content="${html(product.shortDescription)}"><meta property="og:url" content="${html(canonical)}">${product.primaryImage ? `<meta property="og:image" content="${html(product.primaryImage.url)}"><meta property="og:image:alt" content="${html(product.primaryImage.alt)}">` : ""}<meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/styles.css"><script type="application/ld+json" nonce="${html(scriptNonce)}">${structured}</script></head><body class="product-page"><a class="skip-link" href="#product-information">Skip to product information</a><header class="product-page-header"><div class="shell"><a href="/" aria-label="FIAA Evolution home"><img src="/assets/fiaa-logo-pack.png" alt="FIAA Evolution" width="142" height="56"></a><a class="button button-secondary" href="/#catalogue">Back to catalogue</a></div></header><nav class="shell product-breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="/#catalogue">Catalogue</a><span aria-hidden="true">/</span><span aria-current="page">${html(product.sku)}</span></nav><main id="product-information" class="shell product-detail-page"><section class="product-detail-media" aria-label="Verified product images"><ul class="product-gallery">${gallery}</ul></section><article class="product-detail-copy"><span class="eyebrow">${html(product.category)}</span><h1>${html(product.sku)}</h1><h2>${html(product.name)}</h2><p class="product-lead">${html(product.description)}</p><div class="product-page-price"><strong>${html(moneyText)}</strong><span>${product.availableQuantity > 0 ? "Available" : "Currently unavailable"}</span></div>${fitments.length ? `<section class="product-page-fitment"><h3>Verified vehicle fitment</h3><p>Confirm the model, production year, engine and axle position before ordering.</p><ul>${fitments.map(item => `<li>${html(item)}</li>`).join("")}</ul></section>` : ""}<dl class="spec-list"><div><dt>Product number</dt><dd>${html(product.sku)}</dd></div>${product.axlePosition && product.axlePosition !== "not_applicable" ? `<div><dt>Position</dt><dd>${html(positionLabelServer(product.axlePosition))}</dd></div>` : ""}${dimensions.map(([label, value]) => `<div><dt>${label}</dt><dd>${html(value)} mm</dd></div>`).join("")}${product.oemReferences.length ? `<div><dt>OEM references</dt><dd>${product.oemReferences.map(html).join(", ")}</dd></div>` : ""}${product.warrantyText ? `<div><dt>Warranty</dt><dd>${html(product.warrantyText)}</dd></div>` : ""}</dl>${product.availableQuantity > 0 ? `<button class="button button-primary product-page-add" data-sku="${html(product.sku)}" aria-describedby="product-cart-status">Add ${html(product.sku)} to cart</button>` : ""}<p id="product-cart-status" class="product-page-status" role="status" aria-live="polite"></p></article></main><script src="/product-page.js" defer></script></body></html>`;
 }
 
 function cleanPublishedHtml(value) {
@@ -236,11 +314,16 @@ function cartAccess(request, reply) {
   return { token: result.value, tokenHash: hashOpaqueToken(result.value) };
 }
 
-export async function buildApp({ db, adminDb = null, config, logger = false, paymentProviders = new Map(), adminAuthenticator = null }) {
+export async function buildApp({ db, adminDb = null, config, logger = false, paymentProviders = new Map(), adminAuthenticator = null, objectStorage = null }) {
   if (config.nodeEnv === "production" && (!config.paymentProvider || !paymentProviders.has(config.paymentProvider))) {
     throw new Error("Production checkout requires the configured approved payment provider adapter");
   }
-  const app = Fastify({ logger, trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
+  if (config.nodeEnv === "production" && !objectStorage) throw new Error("Production catalogue requires a verified object storage adapter");
+  if (config.nodeEnv === "production" && (!adminDb || !adminAuthenticator)) throw new Error("Production administration requires dedicated database credentials and OIDC authentication");
+  const app = Fastify({ logger, trustProxy: config.trustProxy, bodyLimit: 256 * 1024, genReqId: randomUUID });
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("X-Request-Id", request.id);
+  });
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
     request.rawBody = body;
@@ -371,8 +454,10 @@ export async function buildApp({ db, adminDb = null, config, logger = false, pay
 
   app.get("/health/live", { config: { rateLimit: false } }, async () => ({ status: "ok" }));
   app.get("/health/ready", { config: { rateLimit: false } }, async (_request, reply) => {
-    await db.query("select 1 as ready");
-    return reply.send({ status: "ready" });
+    const result = await db.query("select application_readiness($1) as readiness", [EXPECTED_SCHEMA_VERSION]);
+    const evidence = result.rows[0]?.readiness;
+    if (!evidence?.ready) return reply.code(503).send({ status: "not-ready", database: evidence || null });
+    return reply.send({ status: "ready", database: evidence });
   });
 
   app.get("/v1/search", async (request, reply) => {
@@ -385,12 +470,38 @@ export async function buildApp({ db, adminDb = null, config, logger = false, pay
     return { items: result.rows.map(row => mapProductSummary(row, config)), count: result.rows.length, limit: query.limit, offset: query.offset };
   });
 
+  app.get("/v1/catalogue-references", async (request, reply) => {
+    const query = parseOrReply(catalogueReferenceQuery, request.query, request, reply);
+    if (!query) return;
+    const result = await db.query("select * from search_catalogue_references($1,$2,$3,$4,$5,$6)", [query.q || null, query.make || null, query.model || null, query.kind || null, query.limit, query.offset]);
+    return { items: result.rows.map(row => ({
+      id: row.id, productNumber: row.source_key, productKind: row.product_kind,
+      sourcePages: row.source_pages, oemReferences: row.oem_references,
+      manufacturerNumbers: row.manufacturer_numbers, fmsiReferences: row.fmsi_references,
+      dimensions: row.dimensions, applications: row.applications,
+      catalogue: { code: row.catalogue_code, title: row.catalogue_title }
+    })), count: result.rows.length, limit: query.limit, offset: query.offset };
+  });
+
   app.get("/v1/products/:slug", async (request, reply) => {
     const params = parseOrReply(slugParam, request.params, request, reply);
     if (!params) return;
     const result = await db.query("select * from storefront_product_details where slug = $1 limit 1", [params.slug]);
     if (!result.rows[0]) return reply.code(404).type("application/problem+json").send(problem(404, "product-not-found", "Product not found", "No approved published product matches this address.", request.url));
     return mapProductDetail(result.rows[0], config);
+  });
+
+  app.get("/v1/content", async () => {
+    const result = await db.query(
+      `select slug, title, page_type, excerpt, published_at
+         from public_content_pages
+        order by case page_type when 'support' then 1 when 'policy' then 2 when 'company' then 3 else 4 end,
+                 title, slug`
+    );
+    return { items: result.rows.map(row => ({
+      slug: row.slug, title: row.title, pageType: row.page_type,
+      excerpt: row.excerpt, publishedAt: row.published_at
+    })) };
   });
 
   app.get("/v1/content/:slug", async (request, reply) => {
@@ -549,6 +660,97 @@ export async function buildApp({ db, adminDb = null, config, logger = false, pay
       })),
       total: Number(result.rows[0]?.total_count || 0), limit: query.limit, offset: query.offset
     };
+  });
+
+  app.post("/v1/admin/products/drafts", async (request, reply) => {
+    const body = parseOrReply(saveProductBody, request.body, request, reply);
+    if (!body) return;
+    const subject = await staffSubject(request, reply);
+    if (!subject) return;
+    const result = await asStaff(subject, client => client.query(
+      "select (admin_save_product($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)).*",
+      [
+        body.productId || null, body.sku, body.slug, body.name, body.productKind, body.categorySlug,
+        body.shortDescription || null, body.description || null, body.axlePosition || null,
+        body.widthMm ?? null, body.heightMm ?? null, body.thicknessMm ?? null,
+        body.warrantyText || null, body.changeReason
+      ]
+    ));
+    const row = result.rows[0];
+    reply.code(body.productId ? 200 : 201);
+    return {
+      id: row.id, sku: row.sku, slug: row.slug, name: row.name,
+      productKind: row.product_kind, status: row.publication_status, updatedAt: row.updated_at
+    };
+  });
+
+  app.post("/v1/admin/products/:productId/oem-references", async (request, reply) => {
+    const params = parseOrReply(productAdminParam, request.params, request, reply);
+    const body = parseOrReply(oemReferenceBody, request.body, request, reply);
+    if (!params || !body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    const result = await asStaff(subject, client => client.query("select (admin_save_oem_reference($1,$2,$3,$4,$5)).*", [params.productId, body.referenceId || null, body.reference, body.manufacturer || null, body.changeReason]));
+    const row = result.rows[0]; reply.code(body.referenceId ? 200 : 201);
+    return { id: row.id, productId: row.product_id, reference: row.reference, manufacturer: row.manufacturer };
+  });
+
+  app.post("/v1/admin/products/:productId/fitments", async (request, reply) => {
+    const params = parseOrReply(productAdminParam, request.params, request, reply);
+    const body = parseOrReply(fitmentBody, request.body, request, reply);
+    if (!params || !body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    const result = await asStaff(subject, client => client.query("select (admin_save_fitment($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)).*", [params.productId, body.fitmentId || null, body.make, body.model, body.yearFrom ?? null, body.yearTo ?? null, body.engine || null, body.trim || null, body.bodyStyle || null, body.axlePosition, body.notes || null, body.sourceReference, body.ownerVerified, body.changeReason]));
+    const row = result.rows[0]; reply.code(body.fitmentId ? 200 : 201);
+    return { id: row.id, productId: row.product_id, ownerVerifiedAt: row.owner_verified_at, updatedAt: row.updated_at };
+  });
+
+  app.post("/v1/admin/products/:productId/prices", async (request, reply) => {
+    const params = parseOrReply(productAdminParam, request.params, request, reply);
+    const body = parseOrReply(productPriceBody, request.body, request, reply);
+    if (!params || !body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    const result = await asStaff(subject, client => client.query("select (admin_set_product_price($1,$2,$3,$4,$5)).*", [params.productId, body.currency, body.amountMinor, body.validFrom || null, body.changeReason]));
+    const row = result.rows[0]; reply.code(201);
+    return { id: row.id, productId: row.product_id, currency: String(row.currency).trim(), amountMinor: Number(row.amount_minor), validFrom: row.valid_from, approvedAt: row.approved_at, approvedBy: row.approved_by };
+  });
+
+  app.put("/v1/admin/products/:productId/inventory", async (request, reply) => {
+    const params = parseOrReply(productAdminParam, request.params, request, reply);
+    const body = parseOrReply(inventoryBody, request.body, request, reply);
+    if (!params || !body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    const result = await asStaff(subject, client => client.query("select (admin_set_inventory($1,$2,$3,$4,$5,$6)).*", [params.productId, body.locationCode, body.locationName, body.quantityOnHand, body.reorderLevel, body.changeReason]));
+    const row = result.rows[0];
+    return { productId: row.product_id, locationId: row.location_id, quantityOnHand: row.quantity_on_hand, quantityReserved: row.quantity_reserved, reorderLevel: row.reorder_level, updatedAt: row.updated_at };
+  });
+
+  app.post("/v1/admin/products/:productId/images", async (request, reply) => {
+    const params = parseOrReply(productAdminParam, request.params, request, reply);
+    const body = parseOrReply(productImageBody, request.body, request, reply);
+    if (!params || !body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    if (!objectStorage) return reply.code(503).type("application/problem+json").send(problem(503, "image-storage-unavailable", "Image storage unavailable", "The verified product-image storage service is not configured.", request.url));
+    const expectedPrefix = `products/${params.productId}/`;
+    if (!body.storageKey.startsWith(expectedPrefix)) return reply.code(422).type("application/problem+json").send(problem(422, "invalid-image-storage-key", "Invalid image storage key", "The image does not belong to this product upload namespace.", request.url));
+    const stored = await objectStorage.verifyObject({ storageKey: body.storageKey, checksumSha256: body.checksumSha256, mimeType: body.mimeType });
+    if (!stored?.exists || stored.checksumSha256 !== body.checksumSha256 || stored.contentType !== body.mimeType || stored.sizeBytes <= 0 || stored.sizeBytes > 15 * 1024 * 1024) {
+      return reply.code(422).type("application/problem+json").send(problem(422, "image-object-verification-failed", "Image verification failed", "The uploaded object, media type, size or checksum did not match the authorized upload.", request.url));
+    }
+    const result = await asStaff(subject, client => client.query("select (admin_register_product_image($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)).*", [params.productId, body.imageId || null, body.storageKey, body.altText, body.imageRole, body.widthPx, body.heightPx, body.mimeType, body.checksumSha256, body.position, body.ownerVerified, body.changeReason]));
+    const row = result.rows[0]; reply.code(body.imageId ? 200 : 201);
+    return { id: row.id, productId: row.product_id, storageKey: row.storage_key, altText: row.alt_text, imageRole: row.image_role, ownerVerifiedAt: row.owner_verified_at };
+  });
+
+  app.post("/v1/admin/products/:productId/image-uploads", async (request, reply) => {
+    const params = parseOrReply(productAdminParam, request.params, request, reply);
+    const body = parseOrReply(imageUploadBody, request.body, request, reply);
+    if (!params || !body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    if (!objectStorage) return reply.code(503).type("application/problem+json").send(problem(503, "image-storage-unavailable", "Image storage unavailable", "The verified product-image storage service is not configured.", request.url));
+    const authorization = await objectStorage.createUploadAuthorization({ productId: params.productId, mimeType: body.mimeType, checksumSha256: body.checksumSha256, fileSizeBytes: body.fileSizeBytes, expiresInSeconds: 600 });
+    if (!authorization?.storageKey?.startsWith(`products/${params.productId}/`) || !/^https:\/\//.test(authorization.uploadUrl || "")) throw new Error("Object storage returned an unsafe upload authorization");
+    reply.code(201);
+    return { storageKey: authorization.storageKey, uploadUrl: authorization.uploadUrl, method: authorization.method || "PUT", headers: authorization.headers || {}, expiresAt: authorization.expiresAt };
   });
 
   app.get("/v1/admin/products/:productId", async (request, reply) => {
@@ -816,6 +1018,27 @@ export async function buildApp({ db, adminDb = null, config, logger = false, pay
       const requiredContentReady = content.rows.every(row => row.status === "ready");
       return { requiredContentReady, content: content.rows.map(row => ({ slug: row.slug, name: row.display_name, status: row.status, version: row.current_version, publishedAt: row.published_at })), products: products.rows, notifications: outbox.rows };
     });
+  });
+
+  app.get("/v1/admin/staff", async (request, reply) => {
+    const query = parseOrReply(adminStaffListQuery, request.query, request, reply); if (!query) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    const result = await asStaff(subject, async client => {
+      await client.query("select require_staff_role(array['owner'])");
+      return client.query(`select id,auth_subject,full_name,role,is_active,created_at,updated_at,count(*) over()::integer as total_count
+        from staff_profiles where ($1::text is null or role=$1) and ($2::boolean is null or is_active=$2)
+        and ($3::text is null or full_name ilike '%'||$3||'%' or auth_subject ilike '%'||$3||'%')
+        order by is_active desc,full_name,id limit $4 offset $5`, [query.role || null, query.active ?? null, query.q || null, query.limit, query.offset]);
+    });
+    return { items: result.rows.map(row => ({ id: row.id, authSubject: row.auth_subject, fullName: row.full_name, role: row.role, isActive: row.is_active, createdAt: row.created_at, updatedAt: row.updated_at })), total: Number(result.rows[0]?.total_count || 0), limit: query.limit, offset: query.offset };
+  });
+
+  app.post("/v1/admin/staff", async (request, reply) => {
+    const body = parseOrReply(saveStaffBody, request.body, request, reply); if (!body) return;
+    const subject = await staffSubject(request, reply); if (!subject) return;
+    const result = await asStaff(subject, client => client.query("select (admin_save_staff_profile($1,$2,$3,$4,$5,$6)).*", [body.staffId || null, body.authSubject, body.fullName, body.role, body.isActive, body.changeReason]));
+    const row = result.rows[0]; reply.code(body.staffId ? 200 : 201);
+    return { id: row.id, authSubject: row.auth_subject, fullName: row.full_name, role: row.role, isActive: row.is_active, createdAt: row.created_at, updatedAt: row.updated_at };
   });
 
   return app;
